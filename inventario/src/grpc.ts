@@ -22,6 +22,7 @@ interface Stock{
 interface SolicitudReserva{
     sku: string;
     cantidad: number;
+    clave: string;
 }
 
 interface Reserva{
@@ -31,6 +32,10 @@ interface Reserva{
 }
 
 const esperar = (ms:number) => new Promise <void>((r)=> setTimeout(r,ms));
+// agregamos variable para emular demora del la pasuas del docker
+export const caos = {lentas: 0};
+const reservasHechas = new Map<string, Reserva>();
+
 
 export function iniciarGrpc(stock: Map<string, number>, retardoMs: number){
     async function consultarStock(
@@ -51,34 +56,50 @@ export function iniciarGrpc(stock: Map<string, number>, retardoMs: number){
         call: grpc.ServerUnaryCall<SolicitudReserva, Reserva>,
         callback: grpc.sendUnaryData<Reserva>
     ){
-        if(retardoMs>0) await esperar(retardoMs);
+        //if(retardoMs>0) await esperar(retardoMs);
+        let demora= retardoMs;
+        if(caos.lentas>0){
+            caos.lentas--;
+            demora= 3000;
+            console.log("[caos] esta reserva tarda 3s");
+        }
+        if(demora>0) await esperar(demora);
 
-        const { sku, cantidad } = call.request;
+        //const { sku, cantidad } = call.request;
+        //validamos si la clave ya ha sido registrada
+        const { sku, cantidad, clave } = call.request;
+        const previa = reservasHechas.get(clave);
+        if(previa){
+            console.log("clave repetida " + clave + ": se devuelve la reserva original");
+            callback(null, previa);
+            return;
+        }
 
         if (!Number.isInteger(cantidad) || cantidad <= 0) {
             callback({ code: grpc.status.INVALID_ARGUMENT, details: "La cantidad debe ser un entero mayor que 0" }, null);
             return;
         }
 
-        const disponibleActual = stock.get(sku);
-        if (disponibleActual === undefined) {
+        const disponible = stock.get(sku);
+        if (disponible === undefined) {
             callback({ code: grpc.status.NOT_FOUND, details: "SKU no encontrado: " + sku }, null);
             return;
         }
 
-        if (disponibleActual < cantidad) {
+        if (disponible < cantidad) {
             callback({ code: grpc.status.FAILED_PRECONDITION, details: "Stock insuficiente" }, null);
             return;
         }
 
-        const restante = disponibleActual - cantidad;
-        stock.set(sku, restante);
+        stock.set(sku, disponible - cantidad);
+        const reserva: Reserva = { sku, reservado: cantidad, restante: disponible - cantidad };
+        if (clave) reservasHechas.set(clave, reserva);
+        console.log("reservadas" + cantidad + " de " + sku + " quedan " + reserva.restante + "clave" + clave);
+        callback(null, reserva);
 
-        callback(null, {
-            sku,
-            reservado: cantidad,
-            restante
-        });
+        //const restante = disponible - cantidad;
+        //stock.set(sku, restante);
+        //callback(null, {sku, reservado: cantidad, restante});
     }
 
     const servidor = new grpc.Server();

@@ -5,7 +5,7 @@ import path from "node:path";
 import { contarPrimos } from "./calculo";
 import { medirLatencia, resumenMetricas } from "./metricas";
 import { contarPrimosEnPool, estadoPool } from "./pool";
-import {llamar, aHttp} from "./inventario-grcp";
+import {llamarConReintentos, aHttp} from "./inventario-grcp";
 
 const PORT = Number(process.env.PORT ?? 3000);
 const INVENTARIO_URL = process.env.INVENTARIO_URL ?? "http://localhost:3001";
@@ -62,8 +62,12 @@ app.post("/pedidos", async (req: Request, res: Response) => {
   const inicio = performance.now(); // para tomar el tiempo de inicio
   // nueva llamada por gpc
   try{
-    await llamar<{sku:string;reservado:number;restante:number}>("Reservar", {sku, cantidad});
-    const pedido: Pedido = { id: randomUUID(), sku, cantidad, creadoEn: new Date().toISOString() };
+    const id = randomUUID();
+    await llamarConReintentos<{sku:string;reservado:number;restante:number}>("Reservar", {sku, cantidad, clave: id});    
+    const pedido: Pedido = { id, sku, cantidad, creadoEn: new Date().toISOString() };
+
+    //const pedido: Pedido = { id: randomUUID(), sku, cantidad, creadoEn: new Date().toISOString() };
+
     pedidos.push(pedido);
     res.status(201).json(pedido);
   } catch(error){
