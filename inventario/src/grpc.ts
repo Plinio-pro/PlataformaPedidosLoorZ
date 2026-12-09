@@ -56,7 +56,6 @@ export function iniciarGrpc(stock: Map<string, number>, retardoMs: number){
         call: grpc.ServerUnaryCall<SolicitudReserva, Reserva>,
         callback: grpc.sendUnaryData<Reserva>
     ){
-        //if(retardoMs>0) await esperar(retardoMs);
         let demora= retardoMs;
         if(caos.lentas>0){
             caos.lentas--;
@@ -65,11 +64,22 @@ export function iniciarGrpc(stock: Map<string, number>, retardoMs: number){
         }
         if(demora>0) await esperar(demora);
 
-        //const { sku, cantidad } = call.request;
         //validamos si la clave ya ha sido registrada
         const { sku, cantidad, clave } = call.request;
         const previa = reservasHechas.get(clave);
         if(previa){
+            // misma clave pero otros datos: se rechaza
+            if(previa.sku !== sku || previa.reservado !== cantidad){
+                console.log("ALREADY_EXISTS: la clave " + clave + " ya se usó con "
+                    + previa.reservado + " de " + previa.sku
+                    + " y ahora llega con " + cantidad + " de " + sku);
+                callback({
+                    code: grpc.status.ALREADY_EXISTS,
+                    details: "la clave " + clave + " ya se usó con otros datos"
+                }, null);
+                return;
+            }
+            // misma clave y mismos datos: se devuelve la reserva original
             console.log("clave repetida " + clave + ": se devuelve la reserva original");
             callback(null, previa);
             return;
@@ -94,12 +104,8 @@ export function iniciarGrpc(stock: Map<string, number>, retardoMs: number){
         stock.set(sku, disponible - cantidad);
         const reserva: Reserva = { sku, reservado: cantidad, restante: disponible - cantidad };
         if (clave) reservasHechas.set(clave, reserva);
-        console.log("reservadas" + cantidad + " de " + sku + " quedan " + reserva.restante + "clave" + clave);
+        console.log("reservadas " + cantidad + " de " + sku + " quedan " + reserva.restante + " clave " + clave);
         callback(null, reserva);
-
-        //const restante = disponible - cantidad;
-        //stock.set(sku, restante);
-        //callback(null, {sku, reservado: cantidad, restante});
     }
 
     const servidor = new grpc.Server();

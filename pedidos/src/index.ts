@@ -21,6 +21,8 @@ interface Pedido {
 
 const pedidos: Pedido[] = [];
 const app = express();
+const porClave = new Map<string, Pedido>();
+const enProceso = new Set<string>();
 
 app.use(express.json());
 app.use(medirLatencia); // Interceptor registrado aquí
@@ -60,6 +62,39 @@ app.post("/pedidos", async (req: Request, res: Response) => {
     return;
   }
   const inicio = performance.now(); // para tomar el tiempo de inicio
+  const clave = req.header("Idempotency-Key")?.trim() || randomUUID();
+
+  const previo = porClave.get(clave);
+  if (previo) {
+    if (previo.sku !== sku || previo.cantidad !== cantidad) {
+     res.status(422).json({ error: "clave ya usada con otros datos" });
+      return;
+    }
+    res.set("Idempotent-Replayed", "true").status(201).json(previo);
+    return;
+  }
+  if (enProceso.has(clave)) {
+    res.status(409).json({ error: "pedido con esta clave en proceso" });
+    return;
+  }
+  enProceso.add(clave);
+
+  try {
+    await llamarConReintentos("Reservar", { sku, cantidad, clave });
+   const pedido: Pedido = { id: randomUUID(), sku, cantidad, creadoEn: new Date().toISOString() };
+   pedidos.push(pedido);
+   porClave.set(clave, pedido);
+   res.status(201).json(pedido);
+  } catch (error) {
+    const duracionMS = Math.round(performance.now() - inicio);
+   const { status, cuerpo } = aHttp(error);
+   console.error("[pedidos] " + cuerpo.error + ": " + cuerpo.motivo);
+   res.status(status).json({ ...cuerpo, duracionMS });
+  } finally {
+    enProceso.delete(clave);
+  }
+
+/*
   // nueva llamada por gpc
   try{
     const id = randomUUID();
@@ -76,8 +111,8 @@ app.post("/pedidos", async (req: Request, res: Response) => {
       console.error("[pedidos]"+ cuerpo.error + ":"+ cuerpo.motivo);
       res.status(status).json({...cuerpo,duracionMS});
     }
+*/
 
-});
 /*
   try {
     const r = await fetch(`${INVENTARIO_URL}/stock/${encodeURIComponent(sku)}/reservar`, {
@@ -112,8 +147,9 @@ app.post("/pedidos", async (req: Request, res: Response) => {
     console.error("pedido sku=" + sku + ": " + motivo);
     res.status(503).json({ error: "inventario no disponible: " + motivo, duracionMS });
   }
-});
 */
+});
+
 
 function leerN(req: Request): number {
   const n = Number(req.query.n ?? REPORTE_N);
