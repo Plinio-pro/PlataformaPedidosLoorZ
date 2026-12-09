@@ -47,6 +47,7 @@ const HTTP_DE : Record<number, number> = {
     [grpc.status.FAILED_PRECONDITION]: 409,
     [grpc.status.UNAVAILABLE]: 503,
     [grpc.status.DEADLINE_EXCEEDED]: 504,
+    [grpc.status.ALREADY_EXISTS]: 422,
 };
 
 export function aHttp(e:unknown){
